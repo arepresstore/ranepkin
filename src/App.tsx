@@ -85,13 +85,7 @@ export default function App() {
         </label>
       </aside>
       <div className="canvas">
-        <ChunkDeck
-          remountKey={`${seed}-${radius}-${amp}-${sea}`}
-          columns={columns}
-          chunks={chunks}
-          baseY={baseY}
-          showOutlines={lines}
-        />
+        <ChunkDeck columns={columns} chunks={chunks} baseY={baseY} showOutlines={lines} />
       </div>
     </div>
   )

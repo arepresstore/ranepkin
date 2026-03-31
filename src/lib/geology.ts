@@ -8,19 +8,21 @@ export type GeoMaterial =
   | 'dirt'
   | 'grass'
   | 'sand'
+  | 'water'
   | 'log'
   | 'leaves'
 
 const COLORS: Record<GeoMaterial, [number, number, number, number] | null> = {
   air: null,
   bedrock: [22, 22, 28, 255],
-  stone: [255, 138, 207, 255],
+  stone: [118, 118, 126, 255],
   ore_diamond: [198, 92, 168, 255],
   ore_coal: [52, 52, 58, 255],
   lava: [248, 118, 38, 255],
-  dirt: [255, 0, 150, 255],
-  grass: [255, 0, 150, 255],
-  sand: [255, 0, 150, 255],
+  dirt: [130, 86, 52, 255],
+  grass: [92, 154, 72, 255],
+  sand: [206, 188, 122, 255],
+  water: [64, 148, 232, 165],
   log: [98, 78, 48, 255],
   leaves: [72, 178, 76, 175],
 }
@@ -67,7 +69,8 @@ function veinField(wx: number, y: number, wz: number, seed: number, scale: numbe
 }
 
 const BEDROCK_LAYERS = 4
-const DIRT_DEPTH = 4
+// блоков земли под поверхностью (трава/песок — отдельно один y)
+const DIRT_DEPTH = 14
 const DIG_DOWN = 56
 const MIN_TREE_SURFACE = 63
 const TREES_MIN = 3
@@ -150,6 +153,79 @@ function stoneVariant(wx: number, y: number, wz: number, surfaceH: number, seed:
   return 'stone'
 }
 
+export type PondSpec = {
+  cx: number
+  cz: number
+  rx: number
+  rz: number
+  rot: number
+  depth: number
+  /** Уровень зеркала воды (Y); ниже вершины столба в центре лужи */
+  waterY: number
+}
+
+function inPondEllipse(wx: number, wz: number, p: PondSpec, seed: number, i: number): boolean {
+  const dx = wx - p.cx
+  const dz = wz - p.cz
+  const c = Math.cos(p.rot)
+  const s = Math.sin(p.rot)
+  const lx = dx * c + dz * s
+  const lz = -dx * s + dz * c
+  const warp = triLinear(wx / 7, 0, wz / 7, seed + 1200 + i) * 0.14
+  return (lx * lx) / (p.rx * p.rx) + (lz * lz) / (p.rz * p.rz) <= 1 + warp
+}
+
+/** 0, 1 или 2 лужи по сиду; уровень воды берётся от высоты в центре лужи минус «заглубление». */
+export function makePondSpecs(
+  seed: number,
+  seaLevel: number,
+  sampleH: (wx: number, wz: number) => number
+): PondSpec[] {
+  const n = Math.floor(hash3(seed, 0, 0, 888) * 3)
+  const specs: PondSpec[] = []
+  for (let i = 0; i < n; i++) {
+    const k = i * 17
+    const cx = (hash3(seed, k, 10, 711) - 0.5) * 92
+    const cz = (hash3(seed, k, 11, 711) - 0.5) * 92
+    const scx = Math.round(cx)
+    const scz = Math.round(cz)
+    const baseH = sampleH(scx, scz)
+    if (baseH <= seaLevel + 2) continue
+    const rx = 18 + hash3(seed, k, 12, 711) * 28
+    const rz = 14 + hash3(seed, k, 13, 711) * 26
+    const rot = hash3(seed, k, 14, 711) * Math.PI * 2
+    const deep = hash3(seed, k, 15, 711) > 0.36
+    const depth = deep
+      ? 5 + Math.floor(hash3(seed, k, 16, 711) * 14)
+      : 1 + Math.floor(hash3(seed, k, 17, 711) * 2)
+    const sink = 2 + Math.floor(hash3(seed, k, 18, 711) * 6)
+    const waterY = baseH - sink
+    specs.push({ cx, cz, rx, rz, rot, depth, waterY })
+  }
+  return specs
+}
+
+export function columnPondAt(
+  wx: number,
+  wz: number,
+  surfaceH: number,
+  seaLevel: number,
+  seed: number,
+  specs: PondSpec[]
+): { depth: number; waterY: number } | null {
+  if (surfaceH <= seaLevel + 2 || specs.length === 0) return null
+  let maxD = 0
+  let minWy = Infinity
+  for (let i = 0; i < specs.length; i++) {
+    const p = specs[i]
+    if (!inPondEllipse(wx, wz, p, seed, i)) continue
+    maxD = Math.max(maxD, p.depth)
+    minWy = Math.min(minWy, Math.min(p.waterY, surfaceH))
+  }
+  if (minWy === Infinity || maxD < 1) return null
+  return { depth: maxD, waterY: minWy }
+}
+
 export function materialAtColumn(
   wx: number,
   wz: number,
@@ -158,12 +234,17 @@ export function materialAtColumn(
   bedrockTop: number,
   seaLevel: number,
   treeMap: Map<string, GeoMaterial>,
-  seed: number
+  seed: number,
+  pond: { depth: number; waterY: number } | null
 ): GeoMaterial {
   const tv = treeMap.get(`${wx}|${y}|${wz}`)
   if (tv) return tv
   if (y > surfaceH) return 'air'
   if (y <= bedrockTop) return 'bedrock'
+  if (pond) {
+    const yLo = Math.max(bedrockTop + 1, pond.waterY - pond.depth + 1)
+    if (y >= yLo && y <= pond.waterY) return 'water'
+  }
   if (y === surfaceH) return surfaceH <= seaLevel + 1 ? 'sand' : 'grass'
   if (y < surfaceH && y >= surfaceH - DIRT_DEPTH) return 'dirt'
   if (y > bedrockTop && y < surfaceH - DIRT_DEPTH)

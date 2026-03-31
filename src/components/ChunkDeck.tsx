@@ -1,4 +1,4 @@
-import { useMemo } from 'react'
+import { useMemo, useRef } from 'react'
 import { CubeGeometry } from '@luma.gl/engine'
 import DeckGL from '@deck.gl/react'
 import { COORDINATE_SYSTEM, OrbitView, type Layer } from '@deck.gl/core'
@@ -18,45 +18,55 @@ const mat = {
   specularColor: [0, 0, 0] as [number, number, number],
 }
 
+const DEFAULT_ORBIT = {
+  target: [8, 32, 8] as [number, number, number],
+  zoom: -1.2,
+  rotationOrbit: 30,
+  rotationX: 40,
+}
+
+function fitColumns(columns: ColumnDatum[]) {
+  if (!columns.length) return DEFAULT_ORBIT
+  let sx = 0
+  let sz = 0
+  let ymin = Infinity
+  let ymax = -Infinity
+  let xz = 0
+  for (const c of columns) {
+    sx += c.position[0]
+    sz += c.position[2]
+    ymin = Math.min(ymin, c.position[1] - c.scale[1])
+    ymax = Math.max(ymax, c.position[1] + c.scale[1])
+    xz = Math.max(xz, c.scale[0] * 2, c.scale[2] * 2)
+  }
+  const n = columns.length
+  const span = Math.max(48, xz * 6, Math.cbrt(n) * 14)
+  return {
+    target: [sx / n, (ymin + ymax) / 2, sz / n] as [number, number, number],
+    zoom: -Math.log2(span / 90),
+    rotationOrbit: 35,
+    rotationX: 35,
+  }
+}
+
 type Props = {
-  remountKey: string
   columns: ColumnDatum[]
   chunks: ChunkHeightData[]
   baseY: number
   showOutlines: boolean
 }
 
-export function ChunkDeck({ remountKey, columns, chunks, baseY, showOutlines }: Props) {
+export function ChunkDeck({ columns, chunks, baseY, showOutlines }: Props) {
   const outlines = useMemo(
     () => (showOutlines ? chunkOutlinePaths(chunks, baseY) : []),
     [showOutlines, chunks, baseY]
   )
 
-  const viewState = useMemo(() => {
-    if (!columns.length) {
-      return { target: [8, 32, 8] as [number, number, number], zoom: -1.2, rotationOrbit: 30, rotationX: 40 }
-    }
-    let sx = 0
-    let sz = 0
-    let ymin = Infinity
-    let ymax = -Infinity
-    let xz = 0
-    for (const c of columns) {
-      sx += c.position[0]
-      sz += c.position[2]
-      ymin = Math.min(ymin, c.position[1] - c.scale[1])
-      ymax = Math.max(ymax, c.position[1] + c.scale[1])
-      xz = Math.max(xz, c.scale[0] * 2, c.scale[2] * 2)
-    }
-    const n = columns.length
-    const span = Math.max(48, xz * 6, Math.cbrt(n) * 14)
-    return {
-      target: [sx / n, (ymin + ymax) / 2, sz / n] as [number, number, number],
-      zoom: -Math.log2(span / 90),
-      rotationOrbit: 35,
-      rotationX: 35,
-    }
-  }, [columns])
+  // Один раз подогнать камеру под данные; дальше OrbitController сам хранит target/zoom/поворот.
+  const initialSaved = useRef<typeof DEFAULT_ORBIT | null>(null)
+  if (columns.length && initialSaved.current === null) {
+    initialSaved.current = fitColumns(columns)
+  }
 
   const layers = useMemo((): Layer[] => {
     const solid = columns.filter((d) => !d.translucent)
@@ -115,10 +125,9 @@ export function ChunkDeck({ remountKey, columns, chunks, baseY, showOutlines }: 
 
   return (
     <DeckGL
-      key={remountKey}
       views={view}
       controller={true}
-      initialViewState={viewState}
+      initialViewState={initialSaved.current ?? DEFAULT_ORBIT}
       layers={layers}
     />
   )

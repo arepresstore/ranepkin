@@ -4,8 +4,11 @@ import {
   geoColor,
   materialAtColumn,
   pickTrees,
+  makePondSpecs,
+  columnPondAt,
   treeVoxelMap,
   type GeoMaterial,
+  type PondSpec,
 } from './geology'
 
 function heatColor(h: number, lo: number, hi: number): [number, number, number, number] {
@@ -63,14 +66,16 @@ function pushColumnRuns(
   treeMap: Map<string, GeoMaterial>,
   seed: number,
   vScale: number,
-  bw: number
+  bw: number,
+  pondSpecs: PondSpec[]
 ) {
   const wx = Math.round(cx - 0.5)
   const wz = Math.round(cz - 0.5)
   const hx = bw / 2
+  const pond = columnPondAt(wx, wz, surfaceH, seaLevel, seed, pondSpecs)
   let y = worldMin
   while (y <= yMax) {
-    const mat = materialAtColumn(wx, wz, y, surfaceH, bedrockTop, seaLevel, treeMap, seed)
+    const mat = materialAtColumn(wx, wz, y, surfaceH, bedrockTop, seaLevel, treeMap, seed, pond)
     if (mat === 'air') {
       y++
       continue
@@ -78,7 +83,7 @@ function pushColumnRuns(
     const y0 = y
     y++
     while (y <= yMax) {
-      const m2 = materialAtColumn(wx, wz, y, surfaceH, bedrockTop, seaLevel, treeMap, seed)
+      const m2 = materialAtColumn(wx, wz, y, surfaceH, bedrockTop, seaLevel, treeMap, seed, pond)
       if (m2 !== mat) break
       y++
     }
@@ -89,7 +94,7 @@ function pushColumnRuns(
         position: [cx, y0 + H / 2, cz],
         scale: [hx, H / 2, hx],
         fillColor: rgba,
-        translucent: mat === 'leaves',
+        translucent: mat === 'leaves' || mat === 'water',
       })
     }
   }
@@ -135,6 +140,7 @@ export function chunksToColumns(
     surfaceH: p.h,
   }))
   const treeMap = treeVoxelMap(pickTrees(treePts, seaLevel, seed), seed)
+  const pondSpecs = makePondSpecs(seed, seaLevel, (wx, wz) => heightAt(chunks, wx, wz, minH))
   const work =
     colorMode === 'heatmap' ? pts : addTreeColumns(pts, treeMap, chunks, step, minH)
 
@@ -166,7 +172,8 @@ export function chunksToColumns(
         treeMap,
         seed,
         vScale,
-        bw
+        bw,
+        pondSpecs
       )
     }
   }
